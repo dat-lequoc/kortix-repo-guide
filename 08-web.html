@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kortix Repo Guide &mdash; Frontend (apps/web)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="layout">
+<aside class="sidebar">
+  <div class="brand"><strong>Kortix</strong><span>repo guide</span></div>
+  <div class="tagline">A hands-on walkthrough of <code>suna/</code> &mdash; the Kortix monorepo. Written from the actual code, not the marketing copy.</div>
+  <nav>
+    <div class="group-label">Start Here</div>
+    <a href="index.html">Overview</a>
+    <a href="01-big-idea.html">The Big Idea</a>
+
+    <div class="group-label">Repo Structure</div>
+    <a href="02-repo-map.html">Repo Map</a>
+    <a href="03-manifest.html">kortix.yaml &amp; Manifest</a>
+
+    <div class="group-label">Platform Internals</div>
+    <a href="04-sdk.html">The SDK Layer</a>
+    <a href="05-api.html">Backend (apps/api)</a>
+    <a href="06-sandbox.html">Sandbox Lifecycle</a>
+    <a href="07-iam.html">IAM &amp; Authorization</a>
+    <a href="08-web.html" class="active">Frontend (apps/web)</a>
+    <a href="09-cli.html">CLI &amp; Registry</a>
+
+    <div class="group-label">Shipping It</div>
+    <a href="10-testing-release.html">Testing &amp; Release</a>
+    <a href="11-glossary.html">Glossary &amp; Next Steps</a>
+
+  </nav>
+</aside>
+
+<main class="content">
+  <div class="kicker">Platform Internals</div>
+  <h1>Frontend (apps/web)</h1>
+
+  <p class="subtitle">The Next.js dashboard and marketing site. The most important thing to understand about this app isn't its routes &mdash; it's the rule about where its logic is <em>allowed</em> to live.</p>
+
+  <h2>The shim rule</h2>
+  <div class="callout">
+    <div class="callout-title">apps/web owns no backend logic</div>
+    <p>Per this repo's <code>AGENTS.md</code>: files like <code>apps/web/src/stores/server-store.ts</code>, <code>lib/projects-client.ts</code>, and <code>hooks/opencode/use-*</code> are supposed to be thin re-exports &mdash; <code>export * from '@kortix/sdk/...'</code> &mdash; not real implementations. No raw <code>fetch</code> calls to the Kortix API, no direct <code>@opencode-ai/sdk</code> imports. New data/runtime behavior gets added to <code>@kortix/sdk</code> first, then consumed here. If a merge conflict lands on one of these shim files, the rule is explicit: keep the shim, port any new host-side logic <em>into the SDK</em> &mdash; never revert to a host-local implementation.</p>
+  </div>
+  <p>This is stated as a target, not a completed migration &mdash; the SDK's own <code>API-MAP.md</code> marks several hooks as still &ldquo;web-local&rdquo; (&#10060;), like skills create/update/delete. Expect some genuinely-still-local logic when you go looking.</p>
+
+  <h2>Route groups (App Router)</h2>
+  <p><code>apps/web/src/app/</code> is organized into parenthesized route groups &mdash; a Next.js convention for grouping routes without adding a URL segment:</p>
+  <div class="diagram">(app)/       the dashboard: projects, accounts, connectors, review, checkout, setup
+(auth)/      sign-in flows: /auth, GitHub connect, Slack login, CLI device auth, OAuth authorize
+(public)/    marketing + SEO (about/blog/careers/pricing) + share/templates/secret-intake
+(system)/    debug routes, maintenance banner, runtime-config, og-image generation
+(utility)/   /download, /help, /install</div>
+
+  <h2>Feature folders</h2>
+  <p><code>apps/web/src/features/</code> holds the substantial, page-scale feature modules &mdash; not tiny components. Notable ones: <code>review-center/</code> (see below), <code>session/</code> (the chat/composer/terminal UI for a live agent session), <code>marketplace/</code>, <code>skills/</code>, <code>project-files/</code>, <code>tunnel/</code>, <code>workspace/</code>.</p>
+
+  <h2>State: stores vs. hooks</h2>
+  <p><code>apps/web/src/stores/</code> holds ~35 small Zustand-style stores &mdash; mostly UI state (<code>tab-store</code>, <code>presentation-viewer-store</code>, modal-open flags) rather than server data. <code>apps/web/src/hooks/</code> is organized by domain (<code>account/</code>, <code>billing/</code>, <code>channels/</code>, <code>opencode/</code>, <code>secrets/</code>, <code>tunnel/</code>...) and is where server-derived state lives, ideally as thin wrappers over SDK React hooks.</p>
+
+  <h2>Review Center &mdash; a good case study of &ldquo;in progress&rdquo;</h2>
+  <p><code>apps/web/src/features/review-center/</code> is the friendly inbox for change requests, executor approvals, and agent-submitted output &mdash; a deliberate replacement for making non-engineers read raw diffs and merge-strategy jargon. Per <code>docs/REVIEW_CENTER_DESIGN.md</code>, this is a good example of the codebase's honesty about state:</p>
+  <ul>
+    <li><strong>Built and tested</strong>: the DB table, the API routes, the web data layer, and the connected inbox (<code>review-center-connected.tsx</code>) wired to live approve/deny mutations with optimistic updates, gated behind an experimental flag.</li>
+    <li><strong>Built since the initial design</strong>: adapters that fold real Change Requests and executor pending-approvals into the same inbox view (read-only there &mdash; acting routes you to the source view), and a full Slack in-thread bridge (Block Kit review cards, action-id codec, verdict application).</li>
+    <li><strong>Still open</strong>, specced but not built blind: the executor's 202&rarr;resume flow (an approved action needs to actually re-run and return its result to the waiting agent), and a Slack App Home &ldquo;Needs you (N)&rdquo; surface.</li>
+  </ul>
+
+  <h2>Design standard</h2>
+  <p>Any visual change here is a release gate, not polish, per this repo's rules: read <code>.claude/skills/kortix-design-system/SKILL.md</code>, compose from <code>@/components/ui/*</code>, match the calm-neutral/black-white-plus-one-accent aesthetic, and verify in an actual browser before calling it done.</p>
+
+  <div class="pager">
+    <a class="prev" href="07-iam.html"><span class="lbl">Previous</span>&larr; IAM & Authorization</a>
+    <a class="next" href="09-cli.html"><span class="lbl">Next</span>CLI & Registry &rarr;</a>
+  </div>
+</main>
+</div>
+</body>
+</html>

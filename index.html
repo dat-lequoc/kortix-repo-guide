@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kortix Repo Guide &mdash; Overview</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="layout">
+<aside class="sidebar">
+  <div class="brand"><strong>Kortix</strong><span>repo guide</span></div>
+  <div class="tagline">A hands-on walkthrough of <code>suna/</code> &mdash; the Kortix monorepo. Written from the actual code, not the marketing copy.</div>
+  <nav>
+    <div class="group-label">Start Here</div>
+    <a href="index.html" class="active">Overview</a>
+    <a href="01-big-idea.html">The Big Idea</a>
+
+    <div class="group-label">Repo Structure</div>
+    <a href="02-repo-map.html">Repo Map</a>
+    <a href="03-manifest.html">kortix.yaml &amp; Manifest</a>
+
+    <div class="group-label">Platform Internals</div>
+    <a href="04-sdk.html">The SDK Layer</a>
+    <a href="05-api.html">Backend (apps/api)</a>
+    <a href="06-sandbox.html">Sandbox Lifecycle</a>
+    <a href="07-iam.html">IAM &amp; Authorization</a>
+    <a href="08-web.html">Frontend (apps/web)</a>
+    <a href="09-cli.html">CLI &amp; Registry</a>
+
+    <div class="group-label">Shipping It</div>
+    <a href="10-testing-release.html">Testing &amp; Release</a>
+    <a href="11-glossary.html">Glossary &amp; Next Steps</a>
+
+  </nav>
+</aside>
+
+<main class="content">
+  <div class="kicker">Kortix / suna monorepo</div>
+  <h1>Overview</h1>
+
+  <p class="subtitle">This is not the README. It's a walkthrough for someone who is about to actually work in this repo &mdash; what each piece is, why it's shaped that way, and where the active edges are right now.</p>
+
+  <div class="callout">
+    <div class="callout-title">What Kortix is, in one sentence</div>
+    <p>A platform where a <strong>git repo is a company</strong>: agents, skills, memory, and automations live as files in a project repo, sessions run those agents in isolated cloud sandboxes on their own branch, and changes land on <code>main</code> only through a reviewed change request.</p>
+  </div>
+
+  <h2>How this guide is organized</h2>
+  <p>Eleven pages, roughly in the order you'd want to read them if you were new to the codebase. Each page pulls from real files in the repo &mdash; file paths are called out throughout so you can jump straight to source.</p>
+
+  <div class="cards">
+    <div class="card"><h4>The Big Idea</h4><p>What "company as a git repo" actually means mechanically: projects, sessions, sandboxes, change requests.</p><span class="file">01-big-idea.html</span></div>
+    <div class="card"><h4>Repo Map</h4><p>The pnpm workspace: every app and package, what it owns, and how they depend on each other.</p><span class="file">02-repo-map.html</span></div>
+    <div class="card"><h4>kortix.yaml &amp; Manifest</h4><p>The one file that defines a project &mdash; agents, triggers, sandboxes, connectors &mdash; annotated line by line.</p><span class="file">03-manifest.html</span></div>
+    <div class="card"><h4>The SDK Layer</h4><p><code>@kortix/sdk</code> as the single source of truth for everything that talks to the backend or the agent runtime.</p><span class="file">04-sdk.html</span></div>
+    <div class="card"><h4>Backend (apps/api)</h4><p>The Hono/Bun API: how it's organized by domain, and the background workers that keep the platform alive.</p><span class="file">05-api.html</span></div>
+    <div class="card"><h4>Sandbox Lifecycle</h4><p>What actually happens between clicking "new session" and having a running agent: snapshots, daemons, tokens.</p><span class="file">06-sandbox.html</span></div>
+    <div class="card"><h4>IAM &amp; Authorization</h4><p>Who can do what: the role/policy engine, the credential zoo, and the enterprise features gated behind it.</p><span class="file">07-iam.html</span></div>
+    <div class="card"><h4>Frontend (apps/web)</h4><p>The Next.js dashboard: route groups, feature folders, and the SDK-shim convention that keeps logic out of the UI.</p><span class="file">08-web.html</span></div>
+    <div class="card"><h4>CLI &amp; Registry</h4><p><code>kortix init / ship / sessions</code> &mdash; how the CLI turns a directory into a live cloud project.</p><span class="file">09-cli.html</span></div>
+    <div class="card"><h4>Testing &amp; Release</h4><p>The test pyramid (unit &rarr; contract &rarr; e2e &rarr; chaos) and the dev &rarr; staging &rarr; prod pipeline that gates a merge.</p><span class="file">10-testing-release.html</span></div>
+    <div class="card"><h4>Glossary &amp; Next Steps</h4><p>Every acronym and internal term used across the codebase, plus where to look when you're ready to make a change.</p><span class="file">11-glossary.html</span></div>
+  </div>
+
+  <h2>A note on accuracy</h2>
+  <p>Some of what's described here is fully shipped and tested. Some of it &mdash; flagged explicitly where it comes up &mdash; is a <span class="badge wip">WIP</span> design doc under <code>docs/specs/</code> describing where the team is <em>headed</em>, not what's live today. This guide tries hard to keep those two categories visually distinct rather than blur them into one confident-sounding narrative.</p>
+
+  <div class="pager">
+    <span></span>
+    <a class="next" href="01-big-idea.html"><span class="lbl">Next</span>The Big Idea &rarr;</a>
+  </div>
+</main>
+</div>
+</body>
+</html>

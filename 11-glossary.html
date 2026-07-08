@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kortix Repo Guide &mdash; Glossary & Next Steps</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="layout">
+<aside class="sidebar">
+  <div class="brand"><strong>Kortix</strong><span>repo guide</span></div>
+  <div class="tagline">A hands-on walkthrough of <code>suna/</code> &mdash; the Kortix monorepo. Written from the actual code, not the marketing copy.</div>
+  <nav>
+    <div class="group-label">Start Here</div>
+    <a href="index.html">Overview</a>
+    <a href="01-big-idea.html">The Big Idea</a>
+
+    <div class="group-label">Repo Structure</div>
+    <a href="02-repo-map.html">Repo Map</a>
+    <a href="03-manifest.html">kortix.yaml &amp; Manifest</a>
+
+    <div class="group-label">Platform Internals</div>
+    <a href="04-sdk.html">The SDK Layer</a>
+    <a href="05-api.html">Backend (apps/api)</a>
+    <a href="06-sandbox.html">Sandbox Lifecycle</a>
+    <a href="07-iam.html">IAM &amp; Authorization</a>
+    <a href="08-web.html">Frontend (apps/web)</a>
+    <a href="09-cli.html">CLI &amp; Registry</a>
+
+    <div class="group-label">Shipping It</div>
+    <a href="10-testing-release.html">Testing &amp; Release</a>
+    <a href="11-glossary.html" class="active">Glossary &amp; Next Steps</a>
+
+  </nav>
+</aside>
+
+<main class="content">
+  <div class="kicker">Shipping It</div>
+  <h1>Glossary & Next Steps</h1>
+
+  <p class="subtitle">Every term you'll see thrown around in commits, docs, and code comments without explanation &mdash; plus where to go next depending on what you're about to do.</p>
+
+  <h2>Glossary</h2>
+  <table>
+    <tr><th>Term</th><th>Meaning</th></tr>
+    <tr><td><strong>Project</strong></td><td>A git repo with a <code>kortix.yaml</code> &mdash; the unit that "is" a company/product in Kortix's model.</td></tr>
+    <tr><td><strong>Session</strong></td><td>One disposable cloud sandbox on its own git branch, running OpenCode. <code>session_id == sandbox_id</code>.</td></tr>
+    <tr><td><strong>Sandbox</strong></td><td>A real Daytona-provisioned microVM. Not a metaphor &mdash; an actual isolated machine.</td></tr>
+    <tr><td><strong>Change Request (CR)</strong></td><td>Kortix's friendlier wrapping around a PR/merge-request: the only path work takes from a session branch to <code>main</code>.</td></tr>
+    <tr><td><strong>Daemon / kortix-agent</strong></td><td>The Bun-compiled binary from <code>apps/kortix-sandbox-agent-server</code> that supervises OpenCode inside every sandbox.</td></tr>
+    <tr><td><strong>Snapshot</strong></td><td>A per-project, content-addressed Daytona VM image (<code>kortix-snap-{project}-{hash}</code>) that sessions boot from instead of building fresh each time.</td></tr>
+    <tr><td><strong>OpenCode</strong></td><td>The external agent runtime (agents/skills/tools/models) that Kortix wraps and supervises &mdash; not built by Kortix itself.</td></tr>
+    <tr><td><strong>Manifest</strong></td><td><code>kortix.yaml</code> (v2) or legacy <code>kortix.toml</code> (v1) &mdash; validated by <code>packages/manifest-schema</code>.</td></tr>
+    <tr><td><strong>Executor</strong></td><td>The connector/tool execution gateway (<code>apps/api/src/executor</code>) that turns a connector declaration into a callable tool, with APPROVE/ASK/BLOCK policy resolution.</td></tr>
+    <tr><td><strong>Connector</strong></td><td>An integration to an external system &mdash; Pipedream-catalog app, MCP server, OpenAPI spec, GraphQL endpoint, or raw HTTP, brokered server-side through one scoped token.</td></tr>
+    <tr><td><strong>Trigger</strong></td><td>A cron schedule or signed webhook declared in <code>kortix.yaml</code> that spawns a new session automatically.</td></tr>
+    <tr><td><strong>Review Center</strong></td><td>The in-progress unified inbox (<code>apps/web/src/features/review-center</code>) for CRs, executor approvals, and agent-submitted review items.</td></tr>
+    <tr><td><strong>Executor token / session executor credential</strong></td><td>The per-session account token minted at provision time, scoped to exactly one project + session + resolved agent grant. What the in-sandbox CLI/SDK actually authenticates with.</td></tr>
+    <tr><td><strong>Sandbox service credential (<code>KORTIX_SANDBOX_TOKEN</code>)</strong></td><td>API&harr;daemon control-plane credential. Not a user token &mdash; never treat it as one.</td></tr>
+    <tr><td><strong>Service account (SA)</strong></td><td>A non-human IAM principal; an agent can be granted a standing SA identity so tool calls authorize as the agent rather than the launching human.</td></tr>
+    <tr><td><strong>Agent grant</strong></td><td>The resolved connectors/secrets/kortix_cli/skills scope for one named agent, from the manifest's <code>agents:</code> map &mdash; deny-by-default in v2.</td></tr>
+    <tr><td><strong>ke2e</strong></td><td>The black-box REST e2e test runner in <code>tests/</code> that hits a live deployed API with real services, no mocks.</td></tr>
+    <tr><td><strong>Gate 5</strong></td><td>A specific Playwright e2e rehearsal harness (<code>test:e2e:gate5:local</code> / <code>:target</code>).</td></tr>
+    <tr><td><strong>Entitlement</strong></td><td>A per-tier boolean flag (<code>TierEntitlements</code>) gating Enterprise-only features (SSO, SCIM, custom RBAC) &mdash; checked via <code>requireEntitlement()</code>.</td></tr>
+    <tr><td><strong>Worktree</strong></td><td>An isolated sibling checkout (<code>../suna-&lt;feat&gt;</code>) with its own branch, ports, and optionally its own DB &mdash; the project's preferred way to develop without colliding with the primary checkout.</td></tr>
+  </table>
+
+  <h2>Where to go next, depending on your task</h2>
+  <div class="steps">
+    <div class="step">
+      <div class="step-num">&rarr;</div>
+      <div class="step-body"><strong>Adding a new API route or data operation</strong><p>Start in <code>apps/api/src/&lt;domain&gt;/routes/</code> for the route, then add the corresponding method to <code>@kortix/sdk</code> (check <code>packages/sdk/API-MAP.md</code> for where it belongs) before wiring any UI to it.</p></div>
+    </div>
+    <div class="step">
+      <div class="step-num">&rarr;</div>
+      <div class="step-body"><strong>Changing a dashboard page</strong><p><code>apps/web/src/app/(app)/...</code> for the route, <code>apps/web/src/features/&lt;area&gt;/</code> for the feature logic. Pull data only through <code>@kortix/sdk</code> &mdash; never a raw <code>fetch</code>.</p></div>
+    </div>
+    <div class="step">
+      <div class="step-num">&rarr;</div>
+      <div class="step-body"><strong>Touching permissions / roles</strong><p>Read <code>docs/AUTHZ_MODEL_FINAL_PLAN.md</code> first, then <code>apps/api/src/iam/engine-v2.ts</code> and <code>iam/actions.ts</code>. Check whether the change needs a new action string.</p></div>
+    </div>
+    <div class="step">
+      <div class="step-num">&rarr;</div>
+      <div class="step-body"><strong>Working on the sandbox daemon itself</strong><p><code>apps/kortix-sandbox-agent-server/src/</code> &mdash; read its README first, it's short and precise about scope (process supervisor + reverse proxy + static server, nothing else).</p></div>
+    </div>
+    <div class="step">
+      <div class="step-num">&rarr;</div>
+      <div class="step-body"><strong>Adding a CLI command</strong><p><code>apps/cli/src/commands/</code>, wired in <code>apps/cli/src/index.ts</code>. Check the CLI-parity spec (<code>docs/specs/2026-07-08-one-kortix-token-and-cli-centric-platform.md</code>) &mdash; there are known zero-CLI clusters (billing, enterprise IAM, gateway, review center, tunnel, session sharing) that are actively being closed.</p></div>
+    </div>
+    <div class="step">
+      <div class="step-num">&rarr;</div>
+      <div class="step-body"><strong>Before starting anything non-trivial</strong><p>Per the root <code>AGENTS.md</code>: decide whether you need a fresh <code>pnpm worktree</code>, the primary checkout, or an existing worktree &mdash; and check the project's own skills under <code>.claude/skills/</code> for the workflow (worktree, dotenvx-secrets, ke2e-tests, kortix-release are the most load-bearing).</p></div>
+    </div>
+  </div>
+
+  <div class="callout good">
+    <div class="callout-title">You made it</div>
+    <p>That's the tour. This guide reflects one point-in-time scan of the repo (HEAD <code>1b34377e5</code> on <code>main</code>) &mdash; several subsystems (IAM approvals, CLI parity, the SDK-shim migration, v2 manifest rollout) are actively moving. Re-check the specific file before relying on any claim here for something load-bearing.</p>
+  </div>
+
+  <div class="pager">
+    <a class="prev" href="10-testing-release.html"><span class="lbl">Previous</span>&larr; Testing & Release</a>
+    <span></span>
+  </div>
+</main>
+</div>
+</body>
+</html>

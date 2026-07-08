@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kortix Repo Guide &mdash; kortix.yaml &amp; Manifest</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="layout">
+<aside class="sidebar">
+  <div class="brand"><strong>Kortix</strong><span>repo guide</span></div>
+  <div class="tagline">A hands-on walkthrough of <code>suna/</code> &mdash; the Kortix monorepo. Written from the actual code, not the marketing copy.</div>
+  <nav>
+    <div class="group-label">Start Here</div>
+    <a href="index.html">Overview</a>
+    <a href="01-big-idea.html">The Big Idea</a>
+
+    <div class="group-label">Repo Structure</div>
+    <a href="02-repo-map.html">Repo Map</a>
+    <a href="03-manifest.html" class="active">kortix.yaml &amp; Manifest</a>
+
+    <div class="group-label">Platform Internals</div>
+    <a href="04-sdk.html">The SDK Layer</a>
+    <a href="05-api.html">Backend (apps/api)</a>
+    <a href="06-sandbox.html">Sandbox Lifecycle</a>
+    <a href="07-iam.html">IAM &amp; Authorization</a>
+    <a href="08-web.html">Frontend (apps/web)</a>
+    <a href="09-cli.html">CLI &amp; Registry</a>
+
+    <div class="group-label">Shipping It</div>
+    <a href="10-testing-release.html">Testing &amp; Release</a>
+    <a href="11-glossary.html">Glossary &amp; Next Steps</a>
+
+  </nav>
+</aside>
+
+<main class="content">
+  <div class="kicker">Repo Structure</div>
+  <h1>kortix.yaml &amp; Manifest</h1>
+
+  <p class="subtitle">Two files define a project: <code>kortix.yaml</code> (the Kortix layer &mdash; sandbox image, triggers, channels, connectors, agent governance) and native OpenCode config (the runtime agents actually think in &mdash; models, prompts, tools, skills). This page walks the real starter template.</p>
+
+  <h2>The starter template, annotated</h2>
+  <p>This is <code>packages/starter/templates/base/kortix.yaml</code> &mdash; what a fresh <code>kortix init</code> writes.</p>
+
+  <pre><code># yaml-language-server: $schema=https://kortix.com/schema/kortix.v2.schema.json
+kortix_version: 2
+
+# The agent a session/trigger boots when it names no concrete agent.
+default_agent: kortix
+
+project:
+  name: "{{projectName}}"
+  description: A Kortix project.
+
+env:
+  required: []
+  optional: [STRIPE_API_KEY]
+
+opencode:
+  config_dir: .kortix/opencode
+
+agents:
+  kortix:
+    connectors: all
+    secrets: all
+    kortix_cli: all
+    skills: all
+
+  memory-reflector:
+    # Scoped specialist: only what its job needs.
+    kortix_cli: [project.cr.open]
+
+triggers:
+  - slug: memory-reflector
+    name: Memory reflector
+    type: cron
+    agent: memory-reflector
+    enabled: false
+    cron: "0 0 3 * * *"
+    timezone: UTC
+    prompt: |
+      Load the kortix-memory skill, then reflect on the last 24h
+      of project activity...</code></pre>
+
+  <h3>What each block means</h3>
+  <ul>
+    <li><code>kortix_version: 2</code> &mdash; v2 manifests are YAML-only, one <code>agents:</code> map per project. This is a recent redesign (<code>docs/specs/2026-07-05-agent-first-config-unification.md</code>): v2 keeps <strong>governance</strong> here (connectors/secrets/kortix_cli/skills grants, workspace mode, enabled) and moves <strong>behavior</strong> (description, model, mode, temperature, permission, the actual prompt) into each agent's own native <code>.kortix/opencode/agents/&lt;name&gt;.md</code> frontmatter + body. The agent's name is the join key between the two files.</li>
+    <li><code>default_agent</code> &mdash; resolves the <code>default</code> sentinel that sessions/triggers fall back to when no concrete agent is named.</li>
+    <li><code>env.required / env.optional</code> &mdash; declares what secrets the project needs; required values must exist in Secrets Manager before a session can start.</li>
+    <li><code>agents.&lt;name&gt;.connectors/secrets/kortix_cli/skills</code> &mdash; v2 is <strong>deny-by-default</strong>. An omitted grant resolves to "none" &mdash; a scoped specialist like <code>memory-reflector</code> starts locked down and only gets what you explicitly list (here: permission to open a change request, nothing else).</li>
+    <li><code>triggers</code> &mdash; cron or webhook definitions. Each fires a fresh session with <code>prompt</code> as the first message. Webhook triggers verify an HMAC-SHA256 signature (<code>X-Kortix-Signature</code>, or GitHub's <code>X-Hub-Signature-256</code>) against a secret named by <code>secret_env</code>.</li>
+  </ul>
+
+  <div class="callout">
+    <div class="callout-title">Sandbox templates</div>
+    <p>By default every session boots the platform's shared Ubuntu+Kortix-runtime image and clones your repo into <code>/workspace</code>. A project can define <code>sandbox.templates</code> pointing at either a Dockerfile in the repo or a public Docker image, with hardware bounds (cpu/memory/disk), and mark one <code>sandbox.default</code> so every session boots it without passing a slug.</p>
+  </div>
+
+  <h2>Validation &mdash; one validator, three call sites</h2>
+  <p><code>packages/manifest-schema</code> is a pure function &mdash; <code>(rawYaml) &rarr; ManifestValidationResult</code>, no I/O &mdash; exercised from exactly three places so they can never drift:</p>
+  <div class="steps">
+    <div class="step"><div class="step-num">1</div><div class="step-body"><strong>kortix ship (CLI)</strong><p>Pre-flight validation before push. A broken manifest fails fast with a colored diagnostic and nothing gets pushed.</p></div></div>
+    <div class="step"><div class="step-num">2</div><div class="step-body"><strong>Backend CR-merge gate</strong><p>Backstop so a manifest pushed without the CLI (raw <code>git push</code>, a web edit) still can't take a project down.</p></div></div>
+    <div class="step"><div class="step-num">3</div><div class="step-body"><strong>kortix validate (CLI)</strong><p>Explicit subcommand that just runs the validator and prints the report.</p></div></div>
+  </div>
+
+  <div class="callout warn">
+    <div class="callout-title">v2 is ahead of its own compiler</div>
+    <p><code>manifest-schema/src/index.v2.ts</code> already exports full v2 types and validators (agent modes, permission configs, workspace modes) &mdash; but per its own header comment, "these types have no compiler/consumer yet." It was built ahead of schedule so the PR that wires it up can build on an already-reviewed shape instead of re-deriving it. If you're touching agent config, check whether that PR has landed yet before assuming v2 semantics are fully live end-to-end.</p>
+  </div>
+
+  <div class="pager">
+    <a class="prev" href="02-repo-map.html"><span class="lbl">Previous</span>&larr; Repo Map</a>
+    <a class="next" href="04-sdk.html"><span class="lbl">Next</span>The SDK Layer &rarr;</a>
+  </div>
+</main>
+</div>
+</body>
+</html>

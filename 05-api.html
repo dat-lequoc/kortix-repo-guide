@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kortix Repo Guide &mdash; Backend (apps/api)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="layout">
+<aside class="sidebar">
+  <div class="brand"><strong>Kortix</strong><span>repo guide</span></div>
+  <div class="tagline">A hands-on walkthrough of <code>suna/</code> &mdash; the Kortix monorepo. Written from the actual code, not the marketing copy.</div>
+  <nav>
+    <div class="group-label">Start Here</div>
+    <a href="index.html">Overview</a>
+    <a href="01-big-idea.html">The Big Idea</a>
+
+    <div class="group-label">Repo Structure</div>
+    <a href="02-repo-map.html">Repo Map</a>
+    <a href="03-manifest.html">kortix.yaml &amp; Manifest</a>
+
+    <div class="group-label">Platform Internals</div>
+    <a href="04-sdk.html">The SDK Layer</a>
+    <a href="05-api.html" class="active">Backend (apps/api)</a>
+    <a href="06-sandbox.html">Sandbox Lifecycle</a>
+    <a href="07-iam.html">IAM &amp; Authorization</a>
+    <a href="08-web.html">Frontend (apps/web)</a>
+    <a href="09-cli.html">CLI &amp; Registry</a>
+
+    <div class="group-label">Shipping It</div>
+    <a href="10-testing-release.html">Testing &amp; Release</a>
+    <a href="11-glossary.html">Glossary &amp; Next Steps</a>
+
+  </nav>
+</aside>
+
+<main class="content">
+  <div class="kicker">Platform Internals</div>
+  <h1>Backend (apps/api)</h1>
+
+  <p class="subtitle">A single Bun process, built on Hono (<code>@hono/zod-openapi</code>), organized by domain rather than by technical layer. This page maps the shape of it and the background workers keeping the platform alive.</p>
+
+  <h2>Composition, not a monolith router file</h2>
+  <p><code>apps/api/src/index.ts</code> is mostly imports and mounts. Each domain is a sub-app mounted onto the root <code>OpenAPIHono</code> instance: <code>router</code> (LLM gateway/proxy), <code>billingApp</code>, <code>platformApp</code>, <code>sandboxProxyApp</code>, <code>setupApp</code>, <code>tunnelApp</code>, <code>accessControlApp</code>, <code>marketplaceApp</code>, <code>oauthApp</code>, <code>projectsApp</code>, <code>accountsRouter</code>, <code>authRouter</code>, <code>scimRouter</code>, <code>opsApp</code>, <code>adminApp</code>.</p>
+
+  <div class="diagram">apps/api/src/
+  accounts/        account CRUD, invites, tokens (CLI PATs)
+  auth/            supabase auth glue
+  billing/         entitlements, checkout, subscriptions, credits
+  channels/        Slack, email, Meet (voice) integrations + webhooks
+  executor/        connector/tool execution: manifest, policy, gateway
+  iam/             the authorization engine (see the IAM page)
+  marketplace/     public catalog: agents, skills, bundles, sources
+  oauth/           OAuth credential flows for connectors
+  platform/        sandbox providers (Daytona), session-sandbox provisioning
+  projects/        the project domain: git, agents, triggers, sessions, CRs
+  sandbox-proxy/    proxies HTTP/WS into a running sandbox's daemon
+  scim/            SCIM 2.0 directory provisioning (enterprise)
+  snapshots/       per-project Daytona snapshot build pipeline
+  tunnel/          the cloudflared-adjacent tunnel service
+  router/          standalone LLM proxy routes (anthropic, search, llm)
+  admin/, ops/     internal operator surfaces
+  middleware/      auth, request-deadline, scim-auth, require-admin</div>
+
+  <h2>Background workers started at boot</h2>
+  <p>Beyond serving HTTP, the process runs several long-lived background loops, started and stopped explicitly in <code>index.ts</code>:</p>
+  <ul>
+    <li><strong>Model pricing sync</strong> &mdash; <code>initModelPricing</code> / <code>stopModelPricing</code></li>
+    <li><strong>Tunnel service</strong> &mdash; <code>startTunnelService</code> (the dev-mode cloudflared bridge)</li>
+    <li><strong>Access-control cache</strong> &mdash; warms/invalidates the IAM permission cache</li>
+    <li><strong>Tmp reaper</strong> &mdash; cleans stale build artifacts from snapshot builds</li>
+    <li><strong>Leader election</strong> &mdash; <code>isLeader</code> / <code>runsSingletonWorkers</code>, so exactly one replica runs the singleton jobs below in a multi-replica deployment</li>
+    <li><strong>Project trigger scheduler</strong> &mdash; fires cron triggers declared in projects' <code>kortix.yaml</code></li>
+    <li><strong>Project maintenance sweep</strong>, <strong>legacy migration worker</strong>, <strong>Suna migration worker</strong> &mdash; background data migrations</li>
+    <li><strong>Startup pre-build kick</strong> &mdash; <code>kickStartupPreBuild</code>, warms snapshot builds proactively</li>
+  </ul>
+
+  <div class="callout warn">
+    <div class="callout-title">Why there's a global crash guard</div>
+    <p><code>index.ts</code> registers a <code>process.on('unhandledRejection', ...)</code> handler with a pointed comment: the dozens of fire-and-forget <code>void (async () =&gt; ...)()</code> provisioning/sweep ticks must never take the whole multi-tenant server down. It also special-cases logging-transport failures &mdash; if the error came from the logging pipe itself (Better Stack), it's dropped locally rather than re-reported, because re-enqueuing a logging failure through the same broken logging path is exactly what took production down on 2026-06-18. That's a real incident driving that code, worth knowing before touching <code>lib/logger.ts</code>.</p>
+  </div>
+
+  <h2>The two hardest subsystems to build here</h2>
+  <p><strong>Snapshots</strong> (<code>apps/api/src/snapshots/</code>) &mdash; sessions don't share one global sandbox image. Each project gets its own Daytona snapshot, content-addressed by a hash of that project's <code>.kortix/Dockerfile</code> + the Kortix runtime layer, named <code>kortix-snap-{project[:8]}-{contentHash[:12]}</code>. A session boots from its project's latest <code>ready</code> snapshot. Files: <code>builder.ts</code>, <code>hash.ts</code>, <code>dockerfile-layer.ts</code>, <code>quota-gc.ts</code> (garbage-collects stale snapshots), <code>runtime-fingerprint.ts</code>.</p>
+
+  <p><strong>Executor</strong> (<code>apps/api/src/executor/</code>) &mdash; the connector/tool execution gateway behind the README's "3,000+ apps in a click" claim. <code>manifest-crud.ts</code> + <code>materialize.ts</code> + <code>normalize.ts</code> turn a connector declaration into a runnable tool; <code>policy.ts</code> resolves APPROVE/ASK/BLOCK per call; <code>channels.ts</code> / <code>channel-materialize.ts</code> wire Slack-style channels through the same path; <code>pipedream.ts</code> is the 3rd-party connector-catalog integration.</p>
+
+  <div class="pager">
+    <a class="prev" href="04-sdk.html"><span class="lbl">Previous</span>&larr; The SDK Layer</a>
+    <a class="next" href="06-sandbox.html"><span class="lbl">Next</span>Sandbox Lifecycle &rarr;</a>
+  </div>
+</main>
+</div>
+</body>
+</html>

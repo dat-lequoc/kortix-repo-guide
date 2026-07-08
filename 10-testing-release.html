@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kortix Repo Guide &mdash; Testing & Release</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="layout">
+<aside class="sidebar">
+  <div class="brand"><strong>Kortix</strong><span>repo guide</span></div>
+  <div class="tagline">A hands-on walkthrough of <code>suna/</code> &mdash; the Kortix monorepo. Written from the actual code, not the marketing copy.</div>
+  <nav>
+    <div class="group-label">Start Here</div>
+    <a href="index.html">Overview</a>
+    <a href="01-big-idea.html">The Big Idea</a>
+
+    <div class="group-label">Repo Structure</div>
+    <a href="02-repo-map.html">Repo Map</a>
+    <a href="03-manifest.html">kortix.yaml &amp; Manifest</a>
+
+    <div class="group-label">Platform Internals</div>
+    <a href="04-sdk.html">The SDK Layer</a>
+    <a href="05-api.html">Backend (apps/api)</a>
+    <a href="06-sandbox.html">Sandbox Lifecycle</a>
+    <a href="07-iam.html">IAM &amp; Authorization</a>
+    <a href="08-web.html">Frontend (apps/web)</a>
+    <a href="09-cli.html">CLI &amp; Registry</a>
+
+    <div class="group-label">Shipping It</div>
+    <a href="10-testing-release.html" class="active">Testing &amp; Release</a>
+    <a href="11-glossary.html">Glossary &amp; Next Steps</a>
+
+  </nav>
+</aside>
+
+<main class="content">
+  <div class="kicker">Shipping It</div>
+  <h1>Testing & Release</h1>
+
+  <p class="subtitle">A wide test pyramid and a strict three-branch release pipeline. Not everything in the test estate is gating yet &mdash; this page is explicit about which lanes actually block a merge today.</p>
+
+  <h2>The test pyramid</h2>
+  <table>
+    <tr><th>Layer</th><th>What / where</th><th>Gating?</th></tr>
+    <tr><td>Unit</td><td>Co-located <code>bun:test</code> in every package/app, run via <code>pnpm test</code></td><td><span class="badge shipped">yes</span> &mdash; 831 tests, 0 failing, all 11 bun-native workspaces wired into CI</td></tr>
+    <tr><td>Contract / API</td><td><code>tests/contract/</code>, <code>tests/api/</code></td><td><span class="badge shipped">yes</span> (PR lane)</td></tr>
+    <tr><td>ke2e (black-box REST e2e)</td><td><code>tests/</code>, hits a <em>live deployed API</em> over HTTP &mdash; no mocking</td><td><span class="badge wip">not yet</span> &mdash; most flows unwritten</td></tr>
+    <tr><td>Playwright UI e2e</td><td><code>pnpm --filter @kortix/tests test:e2e</code>, plus &ldquo;Gate 5&rdquo; harnesses</td><td>staging QA lane</td></tr>
+    <tr><td>Performance</td><td><code>tests/performance/</code>, k6 + <code>compare-baseline.mjs</code></td><td>nightly, fails on &gt;10% p95/error-rate regression</td></tr>
+    <tr><td>Security / DAST / pentest / mutation / chaos</td><td><code>tests/security</code>, <code>pentest</code>, <code>mutation</code>, <code>chaos</code></td><td>nightly cron</td></tr>
+    <tr><td>Accessibility / visual</td><td><code>tests/accessibility</code>, <code>tests/visual</code></td><td>staging QA lane</td></tr>
+  </table>
+
+  <h3>ke2e — the intended source of truth (not yet enforced)</h3>
+  <p>Every <code>ke2e</code> test maps 1:1 to a flow ID documented in <code>tests/spec/end-to-end.md</code>, and a coverage gate checks that mapping against <code>tests/spec/routes.generated.json</code> (regenerated via <code>apps/api/scripts/dump-routes.ts</code> whenever routes change). The end-state is <strong>test-as-source-of-truth</strong>: touch an API contract, update the spec, add/adjust the flow, keep coverage green. Right now that's aspirational &mdash; the suite doesn't gate PRs, promotes, or deploys. Run what exists with:</p>
+  <pre><code>cd tests && bun bin/ke2e.ts run --domain system,access   # public domains, no creds needed
+# authed domains additionally need:
+#   KE2E_OWNER_EMAIL / KE2E_OWNER_PASSWORD + KE2E_LIVE_CONFIRM=1</code></pre>
+  <p>Reports land in <code>test-results/&lt;runId&gt;/report.html</code> with every request/response.</p>
+
+  <h2>The release pipeline: dev &rarr; staging &rarr; prod</h2>
+  <div class="diagram">main (dev trunk, auto-deploys dev.kortix.com)
+  │  direct pushes OK, force-push/branch-delete disabled
+  ▼
+PR: main → staging   (or a targeted branch → staging for a selective RC)
+  │
+  ▼
+staging (release-candidate branch)
+  │  build-staging.yml → deploy-staging.yml (DB migration against
+  │  STAGING_DATABASE_URL — must never fall back to dev/prod/KE2E DB)
+  │  → qa-staging.yml (e2e · visual · a11y vs the deployed target)
+  ▼
+promote.yml   — opens a reviewed release PR into prod, gated on
+                 all-green check-runs from qa-release.yml
+  ▼
+prod (production)
+  │  deploy-prod.yml — retags staging images to a version,
+  │  runs prod DB migration, publishes, rolls via GitOps
+  ▼
+kortix.com / api.kortix.com</div>
+
+  <div class="callout warn">
+    <div class="callout-title">There is no hotfix shortcut</div>
+    <p>Even an urgent production fix goes through the same lane: land on <code>main</code> (or a targeted branch straight into <code>staging</code>), let staging QA run, run <code>promote.yml</code>, merge the reviewed release PR. If a staging check ever points at <code>dev.kortix.com</code> / <code>dev-api.kortix.com</code>, that's a broken staging setup, not a passing gate &mdash; staging must use its own data plane.</p>
+  </div>
+
+  <h2>CI lanes on every PR</h2>
+  <ul>
+    <li><code>package-tests.yml</code> &mdash; every co-located <code>bun:test</code> suite, pnpm-store cached, a focused-test guard (fails on any committed <code>.only(</code>), plus an advisory Biome ratchet</li>
+    <li><code>qa-pr.yml</code> &mdash; <code>make ci-pr</code>: lint &middot; typecheck &middot; unit (with coverage) &middot; integration &middot; contract &middot; API &middot; gates &rarr; posts an Allure report as a PR comment</li>
+    <li><code>codeql.yml</code> &mdash; SAST</li>
+    <li><code>secret-scan.yml</code> &mdash; gitleaks over the PR diff range</li>
+  </ul>
+  <p>Locally: <code>pnpm ci</code> (== <code>pnpm ci:pr</code>) runs the same PR lane via <code>scripts/ci-local.sh pr</code>.</p>
+
+  <div class="pager">
+    <a class="prev" href="09-cli.html"><span class="lbl">Previous</span>&larr; CLI & Registry</a>
+    <a class="next" href="11-glossary.html"><span class="lbl">Next</span>Glossary & Next Steps &rarr;</a>
+  </div>
+</main>
+</div>
+</body>
+</html>

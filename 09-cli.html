@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kortix Repo Guide &mdash; CLI & Registry</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="layout">
+<aside class="sidebar">
+  <div class="brand"><strong>Kortix</strong><span>repo guide</span></div>
+  <div class="tagline">A hands-on walkthrough of <code>suna/</code> &mdash; the Kortix monorepo. Written from the actual code, not the marketing copy.</div>
+  <nav>
+    <div class="group-label">Start Here</div>
+    <a href="index.html">Overview</a>
+    <a href="01-big-idea.html">The Big Idea</a>
+
+    <div class="group-label">Repo Structure</div>
+    <a href="02-repo-map.html">Repo Map</a>
+    <a href="03-manifest.html">kortix.yaml &amp; Manifest</a>
+
+    <div class="group-label">Platform Internals</div>
+    <a href="04-sdk.html">The SDK Layer</a>
+    <a href="05-api.html">Backend (apps/api)</a>
+    <a href="06-sandbox.html">Sandbox Lifecycle</a>
+    <a href="07-iam.html">IAM &amp; Authorization</a>
+    <a href="08-web.html">Frontend (apps/web)</a>
+    <a href="09-cli.html" class="active">CLI &amp; Registry</a>
+
+    <div class="group-label">Shipping It</div>
+    <a href="10-testing-release.html">Testing &amp; Release</a>
+    <a href="11-glossary.html">Glossary &amp; Next Steps</a>
+
+  </nav>
+</aside>
+
+<main class="content">
+  <div class="kicker">Platform Internals</div>
+  <h1>CLI & Registry</h1>
+
+  <p class="subtitle"><code>kortix init</code> &rarr; <code>kortix ship</code> &rarr; <code>kortix sessions new</code>. The CLI is a bun-compiled binary and, per the project's current direction, the interface that's meant to eventually do everything the web UI can do.</p>
+
+  <h2>The three-command loop</h2>
+  <div class="steps">
+    <div class="step">
+      <div class="step-num">1</div>
+      <div class="step-body"><strong><code>kortix init</code></strong><p>Scaffolds <code>kortix.yaml</code> plus a starter <code>.kortix/opencode/</code> config into the current directory, from templates in <code>packages/starter/templates/</code> (<code>base</code>, <code>general-knowledge-worker</code>, <code>marketplace</code>).</p></div>
+    </div>
+    <div class="step">
+      <div class="step-num">2</div>
+      <div class="step-body"><strong><code>kortix ship</code></strong><p>Validates the manifest (<code>@kortix/manifest-schema</code>), prompts for any missing required secrets, pushes the repo, and brings the project live in the cloud.</p></div>
+    </div>
+    <div class="step">
+      <div class="step-num">3</div>
+      <div class="step-body"><strong><code>kortix sessions new --prompt "..."</code></strong><p>Starts a session &mdash; a fresh sandbox on its own branch running the prompt. From here, <code>kortix cr ls</code> reviews what the agent proposes, and <code>kortix chat</code> talks to a live session from the terminal.</p></div>
+    </div>
+  </div>
+
+  <h2>Command surface (apps/cli/src/commands/)</h2>
+  <p>Roughly 35 command modules, grouped by what they touch:</p>
+  <table>
+    <tr><th>Area</th><th>Commands</th></tr>
+    <tr><td>Project lifecycle</td><td><code>init</code>, <code>ship</code>, <code>projects</code>, <code>validate</code>, <code>doctor</code></td></tr>
+    <tr><td>Sessions</td><td><code>sessions</code>, <code>sessions-chat</code>, <code>sessions-connect</code>, <code>sessions-approvals</code>, <code>sessions-digest</code></td></tr>
+    <tr><td>Change requests</td><td><code>cr</code></td></tr>
+    <tr><td>Identity/access</td><td><code>login</code>, <code>logout</code>, <code>whoami</code>, <code>access</code>, <code>grants</code>, <code>roles</code></td></tr>
+    <tr><td>Config surface</td><td><code>secrets</code>, <code>env</code>, <code>connectors</code>, <code>channels</code>, <code>agents</code>, <code>providers</code>, <code>apps</code></td></tr>
+    <tr><td>Infra</td><td><code>sandboxes</code>, <code>hosts</code>, <code>proxy</code>, <code>self-host</code></td></tr>
+    <tr><td>Marketplace</td><td><code>marketplace</code>, <code>marketplace-install</code>, <code>registry</code></td></tr>
+    <tr><td>Execution</td><td><code>executor</code> &mdash; also speaks MCP over stdio as a compatibility face for connectors (<code>apps/cli/src/executor/mcp.ts</code>)</td></tr>
+  </table>
+
+  <h2>The registry / marketplace install engine</h2>
+  <p><code>packages/registry/</code> is the shared engine behind <code>kortix marketplace install</code> and the web marketplace's 1-click imports (agents, commands, bundles). It resolves a registry address, walks dependencies depth-first, reads each item's files, and plans a set of writes (with content hashes) into the target project &mdash; <code>install.ts</code> is the core planner, <code>fetch.ts</code> the remote-fetch layer, <code>lock.ts</code> the installed-item lockfile.</p>
+
+  <h2>Where the CLI is headed</h2>
+  <div class="callout warn">
+    <div class="callout-title">Known gap, actively being planned (docs/specs/2026-07-08-*)</div>
+    <p>A 2026-07-08 audit found whole zero-CLI feature clusters &mdash; billing, enterprise IAM, gateway, review center, tunnel, session sharing &mdash; that exist in the API/web but have no CLI command yet. The plan on the table isn't &ldquo;write more commands by hand&rdquo;: it's to generate CLI commands (and MCP tools) from the same typed resource catalog the REST routes implement, so parity becomes a property of the architecture rather than a backlog of catch-up PRs. See <a href="../ARCHITECTURE.md">the architecture notes</a> or read the spec directly for the full design.</p>
+  </div>
+
+  <div class="pager">
+    <a class="prev" href="08-web.html"><span class="lbl">Previous</span>&larr; Frontend (apps/web)</a>
+    <a class="next" href="10-testing-release.html"><span class="lbl">Next</span>Testing & Release &rarr;</a>
+  </div>
+</main>
+</div>
+</body>
+</html>

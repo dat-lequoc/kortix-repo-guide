@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kortix Repo Guide &mdash; IAM & Authorization</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="layout">
+<aside class="sidebar">
+  <div class="brand"><strong>Kortix</strong><span>repo guide</span></div>
+  <div class="tagline">A hands-on walkthrough of <code>suna/</code> &mdash; the Kortix monorepo. Written from the actual code, not the marketing copy.</div>
+  <nav>
+    <div class="group-label">Start Here</div>
+    <a href="index.html">Overview</a>
+    <a href="01-big-idea.html">The Big Idea</a>
+
+    <div class="group-label">Repo Structure</div>
+    <a href="02-repo-map.html">Repo Map</a>
+    <a href="03-manifest.html">kortix.yaml &amp; Manifest</a>
+
+    <div class="group-label">Platform Internals</div>
+    <a href="04-sdk.html">The SDK Layer</a>
+    <a href="05-api.html">Backend (apps/api)</a>
+    <a href="06-sandbox.html">Sandbox Lifecycle</a>
+    <a href="07-iam.html" class="active">IAM &amp; Authorization</a>
+    <a href="08-web.html">Frontend (apps/web)</a>
+    <a href="09-cli.html">CLI &amp; Registry</a>
+
+    <div class="group-label">Shipping It</div>
+    <a href="10-testing-release.html">Testing &amp; Release</a>
+    <a href="11-glossary.html">Glossary &amp; Next Steps</a>
+
+  </nav>
+</aside>
+
+<main class="content">
+  <div class="kicker">Platform Internals</div>
+  <h1>IAM & Authorization</h1>
+
+  <p class="subtitle">Who can do what, and as whom. This is one of the most actively-developed and most carefully-audited parts of the codebase &mdash; there's a whole planning doc (<code>docs/AUTHZ_MODEL_FINAL_PLAN.md</code>) whose job is to keep code and intent from drifting apart.</p>
+
+  <h2>The engine</h2>
+  <p><code>apps/api/src/iam/engine-v2.ts</code> is the only authorization path today &mdash; the V1 policy engine and its rollout flag were retired. It's an <strong>allow-only, deny-by-default</strong> engine, no conditions, no deny precedence. Access comes from unioning two sources, highest-wins:</p>
+  <ul>
+    <li><strong>Built-in role tables</strong> &mdash; <code>account_members</code> (account_role + super_admin flag), <code>project_members</code> (direct per-user project role), <code>project_group_grants</code> (group &rarr; project &rarr; role, expanded through account group membership)</li>
+    <li><strong>DB-driven custom roles</strong> &mdash; <code>iam_policies</code> + <code>iam_role_actions</code>, a member/group principal granted a custom role's action set at account or project scope. A custom policy can only <em>add</em> actions, never remove &mdash; so built-in roles behave exactly as before until an admin actually creates a custom role.</li>
+  </ul>
+  <p>Effective project role is derived from three inputs (<code>deriveEffectiveProjectRole</code>, a pure exported function &mdash; unit-testable without a DB): account role, direct project role, and group-granted roles. Account owner/admin get an implicit Manager role on every project; nothing can demote below that.</p>
+
+  <h2>The action-string catalog</h2>
+  <p><code>apps/api/src/iam/actions.ts</code> is the single source of truth for every permission string in the system, following a strict <code>&lt;resource&gt;.&lt;verb&gt;[.subresource]</code> convention (e.g. <code>project.create</code>, <code>member.super_admin.grant</code>, <code>billing.write</code>). The resource prefix must match one of the <code>iam_resource_type</code> enum values, because the engine uses that prefix to know which scope a policy needs to grant against.</p>
+
+  <h2>The 17-credential problem &mdash; and its planned collapse</h2>
+  <p>An active spec (<code>docs/specs/2026-07-08-one-kortix-token-and-cli-centric-platform.md</code>) audited the platform and found <strong>17 distinct credential types</strong> in production use. The identity ones alone:</p>
+  <table>
+    <tr><th>Token</th><th>Prefix</th><th>Identity</th></tr>
+    <tr><td>Supabase user JWT</td><td>(JWT)</td><td>human, browser session</td></tr>
+    <tr><td>Personal access token</td><td><code>kortix_pat_</code></td><td>human, laptop/automation</td></tr>
+    <tr><td>Session executor token</td><td><code>kortix_pat_</code> + session_id + agent_grant</td><td>launching user &cap; agent grant, minted per session</td></tr>
+    <tr><td>Sandbox daemon token</td><td><code>kortix_sb_</code></td><td>the daemon machine &mdash; no user identity</td></tr>
+    <tr><td>Service account</td><td><code>kortix_sa_</code></td><td>non-human IAM principal (one per declared agent)</td></tr>
+    <tr><td>User API key</td><td><code>kortix_</code></td><td>the account, programmatic</td></tr>
+  </table>
+  <p>Plus non-identity credentials: gateway keys (<code>kortix_gw_</code>, project-scoped external LLM access), the legacy <code>kyolo_</code> billing-attribution token (no longer injected but still accepted), and SCIM bearer tokens.</p>
+  <div class="callout warn">
+    <div class="callout-title">This is a spec, not shipped code <span class="badge wip">WIP</span></div>
+    <p>The plan is to collapse this down to one token family with claims: on your laptop it's you; inside a sandbox it's the agent (capped by you); headless it's a service account. As of this scan, the 17-credential reality above is what's actually running &mdash; the collapse is a design document, not a merged migration.</p>
+  </div>
+
+  <h2>Agent identity &amp; the &ldquo;default&rdquo; sentinel</h2>
+  <p>A session's executor token is bound to whichever concrete agent it booted as. A prompt that explicitly asks OpenCode to run a <em>different</em> agent inside the same running sandbox is rejected by the API proxy before it reaches OpenCode &mdash; otherwise a switched agent would silently inherit the original agent's connector/CLI grant. To run a different agent safely, you start a new session with that agent selected.</p>
+  <p><code>project_sessions.agent_name</code> defaults to the literal string <code>"default"</code> &mdash; a placeholder, never a real agent name &mdash; which resolves to whatever <code>default_agent</code> the manifest declares. Grant resolution has to replicate that same resolution exactly, or a default-booted session silently loses every connector (a real regression this codebase specifically guards a test against).</p>
+
+  <h2>What's shipped vs. known-open</h2>
+  <p><code>docs/AUTHZ_MODEL_FINAL_PLAN.md</code> is unusually candid about this &mdash; it tracks a checklist of &ldquo;founder asks&rdquo; against actual code, verified line by line:</p>
+  <table>
+    <tr><th>Capability</th><th>State</th></tr>
+    <tr><td>Allow-only, deny-by-default engine</td><td><span class="badge shipped">Shipped</span></td></tr>
+    <tr><td>Agent-scoped session tokens (not user-only)</td><td><span class="badge shipped">Shipped</span></td></tr>
+    <tr><td>Custom roles + policies + group&rarr;role + revoke immediacy</td><td><span class="badge shipped">Shipped</span></td></tr>
+    <tr><td>Git credentials never injected into the sandbox</td><td><span class="badge shipped">Shipped</span></td></tr>
+    <tr><td>Immediate offboarding (member removal revokes all live tokens)</td><td><span class="badge shipped">Shipped</span></td></tr>
+    <tr><td>SSO + Azure AD SCIM directory sync</td><td><span class="badge shipped">Shipped</span></td></tr>
+    <tr><td>APPROVE/ASK/BLOCK full approval loop (inbox, resolve, notify, resume)</td><td><span class="badge wip">Partial</span> &mdash; resolution works, but no approval inbox/endpoint yet</td></tr>
+  </table>
+  <div class="callout warn">
+    <div class="callout-title">A known, deliberately-deferred security gap</div>
+    <p>Per-resource visibility grants are enforced for every HTTP-facing read (dashboard, API, Slack) but <strong>not</strong> inside a session's own sandbox: <code>authorizeGitProxy</code> (<code>apps/api/src/projects/lib/git.ts</code>) authorizes git access on account/project ownership only, ignoring resource-level scope &mdash; so a sandbox can still <code>git clone</code>/<code>pull</code> the whole repo regardless of finer-grained file visibility grants. Secrets are unaffected (they're runtime-injected, never committed to the repo); the gap is config/skill/memory-file visibility only. This is acknowledged and tracked as a deliberate v1 deferral, not an oversight &mdash; worth re-checking the file before assuming it's still open.</p>
+  </div>
+
+  <h2>Enterprise gating</h2>
+  <p>Kortix is source-available under the Elastic License 2.0, which explicitly permits gating specific functionality behind a license key. The mechanism: every account resolves to a billing tier, each tier carries a static <code>TierEntitlements</code> object, and routes call <code>requireEntitlement(c, accountId, '&lt;key&gt;')</code> to fail closed with <code>402 entitlement_required</code>. Per <code>docs/ENTERPRISE_EDITION.md</code>, exactly three things are gated to the sales-assigned <code>enterprise</code> tier: <strong>SSO</strong>, <strong>SCIM</strong>, and <strong>creating/growing custom RBAC state</strong> (custom roles, groups). Preset roles (Owner/Admin/Member, Manager/Editor/User) and full audit recording are free on every tier, including self-hosted.</p>
+
+  <div class="pager">
+    <a class="prev" href="06-sandbox.html"><span class="lbl">Previous</span>&larr; Sandbox Lifecycle</a>
+    <a class="next" href="08-web.html"><span class="lbl">Next</span>Frontend (apps/web) &rarr;</a>
+  </div>
+</main>
+</div>
+</body>
+</html>

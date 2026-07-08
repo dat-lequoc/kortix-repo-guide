@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kortix Repo Guide &mdash; Sandbox Lifecycle</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="layout">
+<aside class="sidebar">
+  <div class="brand"><strong>Kortix</strong><span>repo guide</span></div>
+  <div class="tagline">A hands-on walkthrough of <code>suna/</code> &mdash; the Kortix monorepo. Written from the actual code, not the marketing copy.</div>
+  <nav>
+    <div class="group-label">Start Here</div>
+    <a href="index.html">Overview</a>
+    <a href="01-big-idea.html">The Big Idea</a>
+
+    <div class="group-label">Repo Structure</div>
+    <a href="02-repo-map.html">Repo Map</a>
+    <a href="03-manifest.html">kortix.yaml &amp; Manifest</a>
+
+    <div class="group-label">Platform Internals</div>
+    <a href="04-sdk.html">The SDK Layer</a>
+    <a href="05-api.html">Backend (apps/api)</a>
+    <a href="06-sandbox.html" class="active">Sandbox Lifecycle</a>
+    <a href="07-iam.html">IAM &amp; Authorization</a>
+    <a href="08-web.html">Frontend (apps/web)</a>
+    <a href="09-cli.html">CLI &amp; Registry</a>
+
+    <div class="group-label">Shipping It</div>
+    <a href="10-testing-release.html">Testing &amp; Release</a>
+    <a href="11-glossary.html">Glossary &amp; Next Steps</a>
+
+  </nav>
+</aside>
+
+<main class="content">
+  <div class="kicker">Platform Internals</div>
+  <h1>Sandbox Lifecycle</h1>
+
+  <p class="subtitle">What actually happens between clicking &ldquo;new session&rdquo; and having a live agent you can talk to. This is the part of the platform that touches real cloud infrastructure (Daytona) and a real machine.</p>
+
+  <div class="callout">
+    <div class="callout-title">The core identity</div>
+    <p><code>session_id == sandbox_id</code>. There is no separate sandbox-tracking table with its own id &mdash; a project session <em>is</em> a sandbox, one-to-one, for its whole life.</p>
+  </div>
+
+  <h2>Boot sequence, end to end</h2>
+  <div class="steps">
+    <div class="step"><div class="step-num">1</div><div class="step-body"><strong>Row insert (fast return)</strong><p><code>apps/api/src/platform/services/session-sandbox.ts</code> inserts a <code>kortix.session_sandboxes</code> row in <code>provisioning</code> state, keyed by the caller-supplied session UUID, and returns immediately &mdash; the real provider call happens in a detached background task so the HTTP request doesn't block on cloud infra latency.</p></div></div>
+    <div class="step"><div class="step-num">2</div><div class="step-body"><strong>Resolve the snapshot</strong><p>The backend resolves which Daytona snapshot to boot from &mdash; each project has its own content-addressed snapshot (<code>kortix-snap-{project[:8]}-{contentHash[:12]}</code>) built by <code>apps/api/src/snapshots/builder.ts</code> from that project's <code>.kortix/Dockerfile</code> + the baked Kortix runtime layer. If the resolved snapshot is missing on the provider (a real, handled race &mdash; <code>isSnapshotMissingOnProvider</code>), it rebuilds and retries once.</p></div></div>
+    <div class="step"><div class="step-num">3</div><div class="step-body"><strong>Resolve the agent grant &amp; mint the executor token</strong><p><code>mintExecutorToken</code> reads the manifest's <code>[[agents]]</code> entry for the session's agent (or the <code>default_agent</code> sentinel), resolves its connector/secrets/kortix_cli grant, resolves or creates that agent's standing service-account identity, and mints a session-scoped <code>kortix_pat_&hellip;</code> token carrying <code>project_id</code> + <code>session_id</code> + <code>agent_grant</code> + <code>service_account_id</code>. This is the only credential the agent-facing CLI/Executor SDK inside the sandbox should ever use.</p></div></div>
+    <div class="step"><div class="step-num">4</div><div class="step-body"><strong>Provider creates the real machine</strong><p><code>apps/api/src/platform/providers/daytona.ts</code> (or the Platinum provider) calls the actual cloud API to create a microVM from the snapshot, injecting env vars: the sandbox daemon token, the executor token, repo URL, branch name, and any project secrets the resolved grant allows.</p></div></div>
+    <div class="step"><div class="step-num">5</div><div class="step-body"><strong>The daemon boots inside the sandbox</strong><p><code>kortix-agent</code> (<code>apps/kortix-sandbox-agent-server</code>) starts. It brings up a static file server first (so preview URLs work even before the repo/agent are ready), then <code>git clone</code>s the project into <code>/workspace/.kortix</code> on the session's own branch, resolves <code>OPENCODE_CONFIG_DIR</code>, and spawns <code>opencode serve</code> as a supervised child process.</p></div></div>
+    <div class="step"><div class="step-num">6</div><div class="step-body"><strong>The proxy comes up</strong><p>The daemon starts its Hono reverse proxy on <code>KORTIX_SERVICE_PORT</code> (default 8000), fronting OpenCode's HTTP + SSE surface. Every client request goes through the API's sandbox proxy at <code>/v1/p/{sandboxId}/8000/&hellip;</code> &mdash; nothing talks to the sandbox directly.</p></div></div>
+    <div class="step"><div class="step-num">7</div><div class="step-body"><strong>Compute metering starts</strong><p><code>openComputeSessionForSandbox</code> resolves the project's hardware spec (cpu/memory/disk from the sandbox template, or a 2 vCPU / 4 GB / 20 GB default) and opens a billed compute session for as long as the sandbox is alive.</p></div></div>
+  </div>
+
+  <h2>The daemon's narrow scope</h2>
+  <p>Per its own README, <code>kortix-sandbox-agent-server</code> is deliberately thin. It owns exactly four things:</p>
+  <ol>
+    <li>Process supervision for <code>opencode serve</code> (spawn, restart on crash, drain on SIGTERM/SIGINT)</li>
+    <li>The reverse proxy fronting OpenCode's HTTP + SSE surface</li>
+    <li>A tiny control surface: <code>GET /kortix/health</code> and <code>POST /kortix/refresh</code></li>
+    <li>A static web server (default port 3211) for any HTML/assets the agent writes to disk &mdash; this is what makes live app previews work</li>
+  </ol>
+  <p>Triggers, channels, connectors, secrets, and preferences are <strong>deliberately not the daemon's concern</strong>. Those live in the cloud API and either run there directly or arrive as plain env vars injected at create-time. The daemon never reads, exposes, or even knows they exist &mdash; a clean blast-radius boundary if the sandbox is ever compromised.</p>
+
+  <h3><code>GET /kortix/health</code></h3>
+  <pre><code>{
+  "daemon": "ok",
+  "opencode": "ok",
+  "uptime_s": 123,
+  "opencode_pid": 4567,
+  "static_web_port": 3211,
+  "repo": "https://github.com/owner/name.git",
+  "branch": "main",
+  "commit_sha": "abc123..."
+}</code></pre>
+  <p><code>daemon</code> is always <code>"ok"</code> if the route responds at all. <code>opencode</code> is <code>"ok" | "starting" | "down"</code> &mdash; <code>"starting"</code> covers both pre-bind and between-restart states, so a health check right after boot isn't a false failure.</p>
+
+  <h3><code>POST /kortix/refresh</code></h3>
+  <p>Requires a valid <code>X-Kortix-User-Context</code> header signed with the sandbox token. On success it fetches origin, fast-forwards the session branch (<code>git pull --ff-only</code>), and restarts OpenCode &mdash; the mechanism for picking up a project config change without tearing down and recreating the whole sandbox. A non-fast-forward conflict or missing repo returns <code>409</code>; a bad signature returns <code>401</code>.</p>
+
+  <h2>Why sandboxes are disposable but branches aren't</h2>
+  <p>The sandbox itself &mdash; the microVM, the running process, the disk &mdash; is throwaway. What survives is whatever the agent <code>git commit</code>s to its session branch. That branch only reaches <code>main</code> through a reviewed change request. This is the mechanical basis for the manifesto's &ldquo;the agent can install, run, and break anything; only what it commits survives.&rdquo;</p>
+
+  <div class="pager">
+    <a class="prev" href="05-api.html"><span class="lbl">Previous</span>&larr; Backend (apps/api)</a>
+    <a class="next" href="07-iam.html"><span class="lbl">Next</span>IAM & Authorization &rarr;</a>
+  </div>
+</main>
+</div>
+</body>
+</html>

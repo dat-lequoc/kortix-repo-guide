@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kortix Repo Guide &mdash; Repo Map</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="layout">
+<aside class="sidebar">
+  <div class="brand"><strong>Kortix</strong><span>repo guide</span></div>
+  <div class="tagline">A hands-on walkthrough of <code>suna/</code> &mdash; the Kortix monorepo. Written from the actual code, not the marketing copy.</div>
+  <nav>
+    <div class="group-label">Start Here</div>
+    <a href="index.html">Overview</a>
+    <a href="01-big-idea.html">The Big Idea</a>
+
+    <div class="group-label">Repo Structure</div>
+    <a href="02-repo-map.html" class="active">Repo Map</a>
+    <a href="03-manifest.html">kortix.yaml &amp; Manifest</a>
+
+    <div class="group-label">Platform Internals</div>
+    <a href="04-sdk.html">The SDK Layer</a>
+    <a href="05-api.html">Backend (apps/api)</a>
+    <a href="06-sandbox.html">Sandbox Lifecycle</a>
+    <a href="07-iam.html">IAM &amp; Authorization</a>
+    <a href="08-web.html">Frontend (apps/web)</a>
+    <a href="09-cli.html">CLI &amp; Registry</a>
+
+    <div class="group-label">Shipping It</div>
+    <a href="10-testing-release.html">Testing &amp; Release</a>
+    <a href="11-glossary.html">Glossary &amp; Next Steps</a>
+
+  </nav>
+</aside>
+
+<main class="content">
+  <div class="kicker">Repo Structure</div>
+  <h1>Repo Map</h1>
+
+  <p class="subtitle">A pnpm workspace (<code>pnpm-workspace.yaml</code>: <code>apps/*</code>, <code>packages/*</code>), Bun-first, Biome for lint/format, <code>dotenvx</code> for encrypted secrets committed straight into tracked <code>.env</code> files.</p>
+
+  <h2>apps/ &mdash; things that run</h2>
+  <table>
+    <tr><th>App</th><th>What it is</th></tr>
+    <tr><td><code>api</code></td><td>Bun/Hono backend. The control plane &mdash; projects, sessions, billing, IAM, everything.</td></tr>
+    <tr><td><code>web</code></td><td>Next.js dashboard + marketing site (App Router).</td></tr>
+    <tr><td><code>cli</code></td><td>The <code>kortix</code> CLI, bun-compiled. Thin today, growing toward full parity with the web UI.</td></tr>
+    <tr><td><code>mobile</code></td><td>Expo / React Native app.</td></tr>
+    <tr><td><code>desktop-electron</code></td><td>Electron wrapper around the web app.</td></tr>
+    <tr><td><code>sandbox</code></td><td>Reference Dockerfile for the base session sandbox image.</td></tr>
+    <tr><td><code>kortix-sandbox-agent-server</code></td><td>The in-sandbox daemon (<code>kortix-agent</code>) &mdash; supervises OpenCode, proxies its HTTP/SSE surface, serves static previews.</td></tr>
+    <tr><td><code>llm-gateway</code></td><td>Standalone LLM gateway service (distinct from the <code>router/</code> proxy inside <code>apps/api</code>).</td></tr>
+    <tr><td><code>whitelabel-demo</code></td><td>A demo app that consumes only <code>@kortix/sdk</code> &mdash; a living example of the "thin host" rule.</td></tr>
+  </table>
+
+  <h2>packages/ &mdash; things that get imported</h2>
+  <table>
+    <tr><th>Package</th><th>What it owns</th></tr>
+    <tr><td><code>sdk</code></td><td><strong>@kortix/sdk</strong> &mdash; the single source of truth for all client&#8596;backend and client&#8596;runtime data access. See <a href="04-sdk.html">next</a>.</td></tr>
+    <tr><td><code>db</code></td><td><strong>@kortix/db</strong> &mdash; Drizzle schema (<code>kortix.*</code> product tables + <code>public.*</code>) and 36 SQL migrations.</td></tr>
+    <tr><td><code>executor-sdk</code></td><td>Typed client for the Executor &mdash; the connector/tool execution gateway.</td></tr>
+    <tr><td><code>agent-tunnel</code></td><td>Tunnel client/server/agent so cloud sandboxes can call back into a local dev API.</td></tr>
+    <tr><td><code>manifest-schema</code></td><td><code>kortix.yaml</code> validator + JSON-schema generator. Both v1 and an in-progress v2 (<code>index.ts</code> / <code>index.v2.ts</code>).</td></tr>
+    <tr><td><code>llm-catalog</code></td><td>Generated catalog of supported LLM models + auto-pick logic.</td></tr>
+    <tr><td><code>api-contract</code></td><td>Shared API contract types.</td></tr>
+    <tr><td><code>registry</code></td><td>The marketplace/registry install engine &mdash; agents, skills, bundles, whole projects.</td></tr>
+    <tr><td><code>shared</code></td><td>Small cross-cutting utils, constants, tool helpers.</td></tr>
+    <tr><td><code>starter</code></td><td>Embedded starter <code>kortix.yaml</code> templates (<code>base</code>, <code>general-knowledge-worker</code>, <code>marketplace</code>) baked into new projects.</td></tr>
+  </table>
+
+  <h2>Everything else at the root</h2>
+  <ul>
+    <li><code>tests/</code> &mdash; <code>ke2e</code> (black-box REST e2e, WIP), Playwright e2e, Gate 5 harness, contract/security/perf/mutation/chaos suites. See <a href="10-testing-release.html">Testing &amp; Release</a>.</li>
+    <li><code>docs/</code> &mdash; IAM/AuthZ plans, infra ADRs, CI/CD, review-center design, and a <code>specs/</code> folder of dated working documents describing where things are headed.</li>
+    <li><code>scripts/</code> &mdash; <code>dev-local.sh</code> (the main <code>pnpm dev</code> entrypoint), <code>worktree/</code> (isolated feature-branch tooling), <code>ci-local.sh</code>, <code>nuke-local.sh</code>.</li>
+    <li><code>.claude/skills/</code> &mdash; a large library of project-specific agent skills: <code>worktree</code>, <code>ke2e-tests</code>, <code>dotenvx-secrets</code>, <code>kortix-release</code>, <code>kortix-design-system</code>, and more.</li>
+  </ul>
+
+  <h2>Root scripts worth knowing</h2>
+  <pre><code>pnpm dev              # boots Supabase + api:8008 + web:3000 + cloudflared tunnel
+pnpm worktree          # provision an isolated feature worktree (own branch/ports/db)
+pnpm ci                # ci-local.sh pr — the same checks CI runs, locally
+pnpm migrate           # run pending DB migrations
+pnpm test              # every package/app's co-located bun:test suite
+pnpm test:packages     # just packages/*
+pnpm test:apps         # just apps/*
+pnpm lint:biome        # biome check .
+pnpm --filter @kortix/tests test:e2e   # Playwright UI specs</code></pre>
+
+  <div class="callout warn">
+    <div class="callout-title">Working-in-this-repo rule</div>
+    <p>The root <code>AGENTS.md</code> asks you to choose an environment before starting non-trivial work: a fresh <code>pnpm worktree</code> (default for anything beyond a one-line edit), straight in the primary checkout via <code>pnpm dev</code>, or an existing worktree from <code>git worktree list</code>. Read-only investigation and trivial single-file fixes don't need to ask first.</p>
+  </div>
+
+  <div class="pager">
+    <a class="prev" href="01-big-idea.html"><span class="lbl">Previous</span>&larr; The Big Idea</a>
+    <a class="next" href="03-manifest.html"><span class="lbl">Next</span>kortix.yaml & Manifest &rarr;</a>
+  </div>
+</main>
+</div>
+</body>
+</html>

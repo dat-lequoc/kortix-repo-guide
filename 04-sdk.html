@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kortix Repo Guide &mdash; The SDK Layer</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="layout">
+<aside class="sidebar">
+  <div class="brand"><strong>Kortix</strong><span>repo guide</span></div>
+  <div class="tagline">A hands-on walkthrough of <code>suna/</code> &mdash; the Kortix monorepo. Written from the actual code, not the marketing copy.</div>
+  <nav>
+    <div class="group-label">Start Here</div>
+    <a href="index.html">Overview</a>
+    <a href="01-big-idea.html">The Big Idea</a>
+
+    <div class="group-label">Repo Structure</div>
+    <a href="02-repo-map.html">Repo Map</a>
+    <a href="03-manifest.html">kortix.yaml &amp; Manifest</a>
+
+    <div class="group-label">Platform Internals</div>
+    <a href="04-sdk.html" class="active">The SDK Layer</a>
+    <a href="05-api.html">Backend (apps/api)</a>
+    <a href="06-sandbox.html">Sandbox Lifecycle</a>
+    <a href="07-iam.html">IAM &amp; Authorization</a>
+    <a href="08-web.html">Frontend (apps/web)</a>
+    <a href="09-cli.html">CLI &amp; Registry</a>
+
+    <div class="group-label">Shipping It</div>
+    <a href="10-testing-release.html">Testing &amp; Release</a>
+    <a href="11-glossary.html">Glossary &amp; Next Steps</a>
+
+  </nav>
+</aside>
+
+<main class="content">
+  <div class="kicker">Platform Internals</div>
+  <h1>The SDK Layer</h1>
+
+  <p class="subtitle"><code>@kortix/sdk</code> is declared the single source of truth for everything that talks to the Kortix backend or the OpenCode runtime. This page covers the shape of that contract and how honestly the repo tracks its own gaps.</p>
+
+  <div class="callout">
+    <div class="callout-title">The rule (from root AGENTS.md)</div>
+    <p><strong>Logic lives in the SDK, never in a host.</strong> No raw <code>fetch</code> to the Kortix API, no <code>@opencode-ai/sdk</code> imports, no transport/runtime/data-state code written directly in <code>apps/web</code>, <code>apps/mobile</code>, or <code>apps/whitelabel-demo</code>. Those apps are meant to be thin consumers that import only <code>@kortix/sdk</code> + <code>@kortix/sdk/react</code>.</p>
+  </div>
+
+  <p>This is explicitly a <strong>target state</strong>, not yet fully true of <code>apps/web</code> &mdash; the SDK's own README says so directly. Files like <code>apps/web/src/stores/server-store.ts</code>, <code>lib/projects-client</code>, and <code>hooks/opencode/use-*</code> are supposed to be thin shims (<code>export * from '@kortix/sdk/...'</code>). When you hit a merge conflict on one of those, the rule is: keep the shim, port any new host-side logic into the SDK &mdash; never revert to a host-local implementation.</p>
+
+  <h2>Two layers, one client</h2>
+  <table>
+    <tr><th>Layer</th><th>Reached via</th><th>Owns</th></tr>
+    <tr><td>Kortix REST API (<code>apps/api</code>, <code>/v1/*</code>)</td><td><code>backendApi</code> (Supabase bearer)</td><td>control plane &mdash; projects, session lifecycle, sandbox provisioning, git/versions, secrets, billing</td></tr>
+    <tr><td>OpenCode runtime (in-sandbox daemon)</td><td><code>/v1/p/{sandboxId}/8000/...</code> proxy</td><td>agent runtime &mdash; messages, events, files, pty, permissions</td></tr>
+  </table>
+
+  <h2>The facade surface</h2>
+  <pre><code>const kortix = createKortix({
+  backendUrl: 'https://api.kortix.ai/v1',
+  getToken: () =&gt; supabase.auth.getSession()
+    .then(s =&gt; s.data.session?.access_token ?? null),
+});
+
+const projects = await kortix.projects.list();
+const s = kortix.session(pid, sid);
+await s.send('Build me a widget');
+await s.previews();</code></pre>
+
+  <p><code>kortix.project(id)</code> is an id-bound handle exposing <code>.secrets .access .connectors .policies .triggers .files .git .changeRequests .sessions .tokens .marketplace .setupLinks .validateManifest .session(sid) .review .approvals .gateway .channels .apps .modelDefaults .sandbox</code>.</p>
+
+  <h3>"A whole session is one hook"</h3>
+  <p><code>kortix.session(pid, sid)</code> is the one that matters most day-to-day. It owns the entire runtime lifecycle in a single object:</p>
+  <ul>
+    <li>Lifecycle: <code>get / update / delete / start / restart / stop / setSharing / previews / commit / publicShares / ensureReady</code></li>
+    <li>Opinionated prompt wrappers: <code>send / abort / setModel / setAgent</code></li>
+    <li><code>stream()</code> &mdash; live SSE, framework-free. Resolves this handle's own runtime, connects to its SSE endpoint, returns a <code>close()</code>-able handle. No React required &mdash; safe from a server wrapper, a worker, or a CLI.</li>
+    <li><code>transcript()</code> &mdash; compact server-side transcript read.</li>
+    <li><code>.files</code> &mdash; the 12-op workspace-files surface, bound to this session's own runtime.</li>
+    <li><code>.runtime</code> &mdash; the typed opencode client, keyed by the OpenCode session id (<strong>not</strong> the Kortix <code>sid</code> &mdash; you resolve both via <code>ensureReady()</code>).</li>
+  </ul>
+
+  <div class="callout good">
+    <div class="callout-title">Honest self-tracking: API-MAP.md</div>
+    <p><code>packages/sdk/API-MAP.md</code> is the full per-domain surface, kept with explicit markers: <span class="badge shipped">✅ in SDK</span> · <span class="badge wip">🟡 partial (client fn in SDK, hook not)</span> · <span class="badge wip" style="background:rgba(248,113,113,.15);color:#f87171">❌ gap (web-local / not wrapped)</span>. Real examples of current gaps: skills <strong>create/update/delete</strong> are still web-local (only <em>list</em> is wrapped); gateway observability hooks are 🟡 partial even though the client function is fully in the SDK.</p>
+  </div>
+
+  <h2>SDK internal structure</h2>
+  <div class="diagram">packages/sdk/src/
+  platform/            REST API client
+    api/
+    platform-client/
+    projects-client/    secrets, access, sessions, tokens, gateway...
+    storage/
+  opencode/             runtime (OpenCode v2) client
+  session/              the session handle logic
+  files/                workspace-files client (12 ops)
+  state/
+    server-store/
+    sync-store/
+  react/                hooks: chat, use-opencode-events, use-opencode-sessions
+  turns/</div>
+
+  <p>Runnable example scripts live in <code>packages/sdk/examples/</code> &mdash; listing projects with a PAT, send + stream, a multi-tenant server-wrapper pattern, headless transcript rendering, cost pass-through, session files + project secrets. Each has a header comment stating required env vars and the exact <code>bun run examples/....ts</code> invocation.</p>
+
+  <div class="pager">
+    <a class="prev" href="03-manifest.html"><span class="lbl">Previous</span>&larr; kortix.yaml & Manifest</a>
+    <a class="next" href="05-api.html"><span class="lbl">Next</span>Backend (apps/api) &rarr;</a>
+  </div>
+</main>
+</div>
+</body>
+</html>

@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kortix Repo Guide &mdash; The Big Idea</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="layout">
+<aside class="sidebar">
+  <div class="brand"><strong>Kortix</strong><span>repo guide</span></div>
+  <div class="tagline">A hands-on walkthrough of <code>suna/</code> &mdash; the Kortix monorepo. Written from the actual code, not the marketing copy.</div>
+  <nav>
+    <div class="group-label">Start Here</div>
+    <a href="index.html">Overview</a>
+    <a href="01-big-idea.html" class="active">The Big Idea</a>
+
+    <div class="group-label">Repo Structure</div>
+    <a href="02-repo-map.html">Repo Map</a>
+    <a href="03-manifest.html">kortix.yaml &amp; Manifest</a>
+
+    <div class="group-label">Platform Internals</div>
+    <a href="04-sdk.html">The SDK Layer</a>
+    <a href="05-api.html">Backend (apps/api)</a>
+    <a href="06-sandbox.html">Sandbox Lifecycle</a>
+    <a href="07-iam.html">IAM &amp; Authorization</a>
+    <a href="08-web.html">Frontend (apps/web)</a>
+    <a href="09-cli.html">CLI &amp; Registry</a>
+
+    <div class="group-label">Shipping It</div>
+    <a href="10-testing-release.html">Testing &amp; Release</a>
+    <a href="11-glossary.html">Glossary &amp; Next Steps</a>
+
+  </nav>
+</aside>
+
+<main class="content">
+  <div class="kicker">Concept</div>
+  <h1>The Big Idea</h1>
+
+  <p class="subtitle">"A company is going to be a git repository." Here's what that sentence actually cashes out to in running code &mdash; not metaphor, an actual mechanical model you can point at files for.</p>
+
+  <div class="callout">
+    <div class="callout-title">The core loop</div>
+    <p>A <strong>project</strong> is a git repo. A <strong>session</strong> is a disposable cloud sandbox that clones that repo onto its own branch and runs an agent (OpenCode) inside it. The agent works, commits, and opens a <strong>change request</strong> back toward <code>main</code>. A human reviews and merges. Repeat &mdash; on your laptop or a thousand times in parallel in the cloud, same repo, same rules.</p>
+  </div>
+
+  <div class="diagram">project   (git repo + kortix.yaml)
+   &#94; session ──&gt; isolated cloud sandbox on a branch named after the session
+                     &#94; agent (OpenCode) works, commits, pushes
+                           &#94; change request ──&gt; you review &amp; merge ──&gt; main</div>
+
+  <h2>Two files define a project</h2>
+  <p>Drop into any directory, run <code>kortix init</code>, and you get:</p>
+  <ul>
+    <li><strong><code>kortix.yaml</code></strong> &mdash; the Kortix layer. Sandbox image, cron/webhook triggers, channels, apps, connectors, which secrets are required, where your agent config lives. Covered in depth on the <a href="03-manifest.html">next page</a>.</li>
+    <li><strong>OpenCode config</strong> (<code>.kortix/opencode/</code>) &mdash; the runtime your agents actually think in: agent personas, skills, commands, tools, plugins, models, providers.</li>
+  </ul>
+  <p>Everything past those two is just files in the repo. Agent instructions are plain markdown. Memory is a folder you can open and read. There is nowhere for configuration to hide &mdash; you can <code>grep</code> the whole company.</p>
+
+  <h2>What happens when you start a session</h2>
+  <div class="steps">
+    <div class="step">
+      <div class="step-num">1</div>
+      <div class="step-body"><strong>A sandbox boots</strong><p>From a per-project Daytona snapshot (pre-baked with your project's <code>.kortix/Dockerfile</code> layered under the Kortix runtime) &mdash; or the platform default image if you haven't customized one.</p></div>
+    </div>
+    <div class="step">
+      <div class="step-num">2</div>
+      <div class="step-body"><strong>The in-sandbox daemon takes over</strong><p><code>kortix-agent</code> (built from <code>apps/kortix-sandbox-agent-server</code>) clones the repo, checks out a fresh session branch, resolves your OpenCode config directory, and supervises an <code>opencode serve</code> process.</p></div>
+    </div>
+    <div class="step">
+      <div class="step-num">3</div>
+      <div class="step-body"><strong>A client connects</strong><p>The web UI, CLI, or your own script talks through the Kortix API's sandbox proxy (<code>/v1/p/&lt;sandboxId&gt;/8000/...</code>) straight into that session's OpenCode instance &mdash; prompting, live SSE event streaming, file access, a real terminal.</p></div>
+    </div>
+    <div class="step">
+      <div class="step-num">4</div>
+      <div class="step-body"><strong>The agent works, walled off</strong><p>It can install anything, run anything, break anything &mdash; only what it <code>git commit</code>s survives past the sandbox's life. Secrets are injected as env vars at create-time; the daemon never sees or exposes them.</p></div>
+    </div>
+    <div class="step">
+      <div class="step-num">5</div>
+      <div class="step-body"><strong>Work lands via change request</strong><p>The agent (or you) opens a CR from the session branch toward <code>main</code>. A human reviews it &mdash; through the <a href="08-web.html">Review Center</a> or a plain git diff &mdash; and merges. That's the only door back into the company's source of truth.</p></div>
+    </div>
+  </div>
+
+  <h2>Why this is a reasonable bet, not a magic idea</h2>
+  <p>This isn't a novel primitive. GitOps has run infrastructure this way for a decade (see <code>docs/adr/001-gitops-with-argocd.md</code> &mdash; Kortix's own <code>main</code> &rarr; <code>staging</code> &rarr; <code>prod</code> promotion pipeline is a live example). Devin, Cursor's background agents, and Copilot's coding agent all already do "sandbox, own branch, PR back to a human" for code specifically. What Kortix is actually betting on:</p>
+  <ul>
+    <li><strong>Scope beyond code</strong> &mdash; the same primitive wrapped around connectors (3,000+ apps), cron/webhook triggers, Slack/Teams channels, a marketplace, and a real multi-tenant IAM/RBAC/SSO/SCIM layer (see <a href="07-iam.html">IAM &amp; Authorization</a>) rather than just "an agent that writes code."</li>
+    <li><strong>Openness</strong> &mdash; source-available (Elastic License 2.0), self-hostable, bring-your-own-model. The manifesto's own framing: "Everyone else is building a place to rent your company back to you. We're building the one you own."</li>
+  </ul>
+
+  <h2>The three faces of one platform</h2>
+  <p>Kortix is being actively pushed toward <strong>one typed resource catalog</strong> exposed identically through three projections &mdash; REST API, CLI, and MCP &mdash; so anything you can do from the dashboard, you can do from a terminal or an MCP-compatible agent, under the same authorization model. This is a live, in-flight design effort (<code>docs/specs/2026-07-08-agi-as-api-one-surface.md</code>), not finished yet &mdash; the CLI currently covers a subset of the 466 REST routes by hand. Worth knowing as the direction of travel when you're deciding where new functionality should live.</p>
+
+  <div class="pager">
+    <a class="prev" href="index.html"><span class="lbl">Previous</span>&larr; Overview</a>
+    <a class="next" href="02-repo-map.html"><span class="lbl">Next</span>Repo Map &rarr;</a>
+  </div>
+</main>
+</div>
+</body>
+</html>
